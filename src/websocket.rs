@@ -579,7 +579,7 @@ mod proxy_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{keys, Config};
+    use crate::config::{keys, Config, DEFAULT_SETTINGS};
     use tokio::{io::AsyncWriteExt, net::TcpListener};
     use tungstenite::protocol::Role;
 
@@ -626,6 +626,48 @@ mod tests {
     #[test]
     fn test_check_ws() {
         let options = Config::get_options();
+        // The fork bakes rendezvous/relay/api servers in as compiled defaults and gives them
+        // precedence over the matching options, so the option precedence this test exercises needs
+        // them suspended. Restore them (and the saved options, including dropping the
+        // allow-websocket below) on drop, so a failed assertion cannot leak into the next test
+        // binary through the shared config file.
+        struct ForkDefaults {
+            options: std::collections::HashMap<String, String>,
+            exe: String,
+            prod: String,
+            removed: Vec<(&'static str, Option<String>)>,
+        }
+        impl Drop for ForkDefaults {
+            fn drop(&mut self) {
+                *EXE_RENDEZVOUS_SERVER.write().unwrap() = std::mem::take(&mut self.exe);
+                *PROD_RENDEZVOUS_SERVER.write().unwrap() = std::mem::take(&mut self.prod);
+                {
+                    let mut defaults = DEFAULT_SETTINGS.write().unwrap();
+                    for (key, value) in self.removed.drain(..) {
+                        match value {
+                            Some(value) => {
+                                defaults.insert(key.to_owned(), value);
+                            }
+                            None => {
+                                defaults.remove(key);
+                            }
+                        }
+                    }
+                }
+                Config::set_options(std::mem::take(&mut self.options));
+            }
+        }
+        let _fork_defaults = ForkDefaults {
+            options: options.clone(),
+            exe: EXE_RENDEZVOUS_SERVER.read().unwrap().clone(),
+            prod: PROD_RENDEZVOUS_SERVER.read().unwrap().clone(),
+            removed: ["custom-rendezvous-server", "relay-server", "api-server"]
+                .into_iter()
+                .map(|key| (key, DEFAULT_SETTINGS.write().unwrap().remove(key)))
+                .collect(),
+        };
+        *EXE_RENDEZVOUS_SERVER.write().unwrap() = String::new();
+        *PROD_RENDEZVOUS_SERVER.write().unwrap() = String::new();
         // enable websocket
         Config::set_option(keys::OPTION_ALLOW_WEBSOCKET.to_string(), "Y".to_string());
 
@@ -790,7 +832,6 @@ mod tests {
             check_ws(&fallback),
             format!("wss://{}/ws/id", fallback_host)
         );
-        Config::set_options(options);
     }
     // A server-to-client frame is unmasked, so it can be put on the wire by hand: the header alone,
     // which is all it takes to ask tungstenite for the allocation, or with its payload. `head` is
