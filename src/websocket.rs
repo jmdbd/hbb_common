@@ -662,8 +662,8 @@ mod tests {
             exe: EXE_RENDEZVOUS_SERVER.read().unwrap().clone(),
             prod: PROD_RENDEZVOUS_SERVER.read().unwrap().clone(),
             removed: ["custom-rendezvous-server", "relay-server", "api-server"]
-                .into_iter()
-                .map(|key| (key, DEFAULT_SETTINGS.write().unwrap().remove(key)))
+                .iter()
+                .map(|key| (*key, DEFAULT_SETTINGS.write().unwrap().remove(*key)))
                 .collect(),
         };
         *EXE_RENDEZVOUS_SERVER.write().unwrap() = String::new();
